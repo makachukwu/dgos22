@@ -44,7 +44,7 @@ import {
 } from './utils/grading';
 import { AlertTriangle } from 'lucide-react';
 import { safeStorage, safeSessionStorage } from './utils/safeStorage';
-import { db, isConfigured } from './services/supabaseFirestore';
+import { db, isConfigured, setPortalSessionToken } from './services/supabaseFirestore';
 
 const TEACHER_AUTH_STORAGE_KEY = 'school_portal_teacher_auth';
 const STUDENT_AUTH_STORAGE_KEY = 'school_portal_student_auth';
