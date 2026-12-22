@@ -44,7 +44,7 @@ export const db: FirestoreLike = {
   )
 };
 
-export const collection = (_db: FirestoreLike, name: string): CollectionReference => ({
+// Attach the custom portal session to every PostgREST request. This is not Supabase Auth.\nexport function setPortalSessionToken(token: string | null): void {\n  const headers = (db.client as any).rest?.headers;\n  if (!headers) return;\n  if (token) headers['x-portal-token'] = token;\n  else delete headers['x-portal-token'];\n}\n\n// Restore the custom session before the first data request after a page reload.\nif (typeof window !== 'undefined') {\n  try {\n    const token = window.sessionStorage.getItem('school_portal_session_token');\n    if (token) setPortalSessionToken(token);\n  } catch {}\n}\n\nexport const collection = (_db: FirestoreLike, name: string): CollectionReference => ({
   kind: 'collection',
   collection: name
 });
