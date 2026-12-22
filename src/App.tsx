@@ -655,6 +655,7 @@ export default function App() {
       void db.client.rpc('portal_logout', { p_token: token }).catch(() => {});
     }
     safeSessionStorage.removeItem('school_portal_session_token');
+    setPortalSessionToken(null);
     setCurrentTeacher(null);
     setCurrentStudent(null);
     safeSessionStorage.removeItem(TEACHER_AUTH_STORAGE_KEY);
