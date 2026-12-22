@@ -13,7 +13,7 @@ import {
   MapPin
 } from 'lucide-react';
 import { SchoolLogo } from './SchoolLogo';
-import { db, isConfigured } from '../services/supabaseFirestore';
+import { db, isConfigured, setPortalSessionToken } from '../services/supabaseFirestore';
 import { getActiveSchoolConfig } from '../config/schoolConfig';
 import { safeSessionStorage } from '../utils/safeStorage';
 
@@ -97,7 +97,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       if (!result.token) throw new Error('The login service did not create a session.');
-      safeSessionStorage.setItem('school_portal_session_token', String(result.token));
+      safeSessionStorage.setItem('school_portal_session_token', String(result.token));\n      setPortalSessionToken(String(result.token));
 
       const account = { ...(result.account || {}) };
       delete account.Password;
