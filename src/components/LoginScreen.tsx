@@ -97,7 +97,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
 
       if (!result.token) throw new Error('The login service did not create a session.');
-      safeSessionStorage.setItem('school_portal_session_token', String(result.token));\n      setPortalSessionToken(String(result.token));
+      safeSessionStorage.setItem('school_portal_session_token', String(result.token));
+      setPortalSessionToken(String(result.token));
 
       const account = { ...(result.account || {}) };
       delete account.Password;
