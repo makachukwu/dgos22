@@ -331,6 +331,11 @@ export default function App() {
 
   // Load all data from Firebase Firestore
   const refreshAllData = useCallback(async (silent = false) => {
+    // Never query protected school records without the custom ID/password session.
+    const portalToken = safeSessionStorage.getItem('school_portal_session_token');
+    if (!portalToken) return;
+    setPortalSessionToken(portalToken);
+
     // If user is actively editing/entering scores, NEVER reload or wipe their in-progress work!
     if (isEditingScoresRef.current) {
       return;
@@ -591,6 +596,7 @@ export default function App() {
       setCurrentView('roster');
     }
     setSelectedStudent(null);
+    void refreshAllData();
   };
 
   // Update Active Teacher Profile
@@ -623,6 +629,7 @@ export default function App() {
     safeSessionStorage.setItem(STUDENT_AUTH_STORAGE_KEY, JSON.stringify(hydratedStudent));
     safeSessionStorage.removeItem(TEACHER_AUTH_STORAGE_KEY);
     setSelectedStudent(null);
+    void refreshAllData();
   };
 
   // Update Active Student Profile
