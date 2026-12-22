@@ -490,13 +490,20 @@ export default function App() {
     return res;
   };
 
-  // Initial load on mount + auto-sync any pending IndexedDB offline queue items
+  // Load protected school records only when a custom portal session exists.
+  // Public website branding uses its dedicated public RPC while logged out.
   useEffect(() => {
+    const token = safeSessionStorage.getItem('school_portal_session_token');
+    if (!token) {
+      FirebaseService.fetchWebsiteConfig()
+        .then((cfg) => { if (cfg) setWebsiteConfig(cfg); })
+        .catch((err) => console.warn('Public website config notice:', err));
+      return;
+    }
+    setPortalSessionToken(token);
     refreshAllData();
     FirebaseService.processOfflineSyncQueue().then((res) => {
-      if (res.syncedCount > 0) {
-        refreshAllData(true);
-      }
+      if (res.syncedCount > 0) refreshAllData(true);
     });
   }, [refreshAllData]);
 
