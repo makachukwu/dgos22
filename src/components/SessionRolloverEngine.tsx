@@ -3,6 +3,7 @@ import {
   Student,
   SubjectScore,
   StudentSummary,
+  SubjectRule,
   Teacher,
   RolloverStudentDecision,
   RolloverHistoryRecord
@@ -38,8 +39,8 @@ import {
   getNextSession,
   isMatchingClass,
   isMatchingStudentId,
-  computeOverallStudentAverage,
-  calculateAnnualPromotionStatus,
+  computeAnnualCumulativeForStudent,
+  getAuthoritativeSubjectsForClass,
   SESSIONS_LIST
 } from '../utils/grading';
 
@@ -49,6 +50,7 @@ interface SessionRolloverEngineProps {
   allSummaries: StudentSummary[];
   currentSession: string;
   classesList: string[];
+  subjectsList: SubjectRule[];
   currentUser?: Teacher;
   onRefreshData: () => Promise<void> | void;
   onSessionRolledOver?: (newSession: string) => void;
@@ -60,6 +62,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
   allSummaries,
   currentSession,
   classesList,
+  subjectsList,
   currentUser,
   onRefreshData,
   onSessionRolledOver
@@ -104,45 +107,31 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     loadHistory();
   }, []);
 
-  // Compute decisions for all active students
+  // Calculate each pupil against the configured class subject list.
+  // Incomplete cases are held for review; no fallback scores are fabricated.
   useEffect(() => {
     const decisions: Record<string, RolloverStudentDecision> = {};
 
     students.forEach((st) => {
-      // Calculate 3rd term or annual cumulative score
       const currentClass = st.Class;
       const isGraduating = isGraduatingClass(currentClass);
       const nextClass = isGraduating ? 'Graduated (Alumni)' : getNextClassName(currentClass);
+      const classSubjects = getAuthoritativeSubjectsForClass(currentClass, subjectsList);
+      const annual = computeAnnualCumulativeForStudent(st.StudentID, fromSession, allScores, classSubjects, currentClass);
+      const annualAvg = annual.annualCumulativeAverage;
+      const thirdTermAvg = annual.thirdTermAverage;
 
-      // Student's Third Term scores
-      const thirdTermScores = allScores.filter(
-        (s) =>
-          isMatchingStudentId(s.StudentID, st.StudentID) &&
-          s.Session === fromSession &&
-          s.Term === 'Third Term'
-      );
-      const thirdTermAvg =
-        thirdTermScores.length > 0 ? computeOverallStudentAverage(thirdTermScores) : null;
-
-      // Check all 3 terms for this session
-      const allSessionScores = allScores.filter(
-        (s) => isMatchingStudentId(s.StudentID, st.StudentID) && s.Session === fromSession
-      );
-      const annualAvg =
-        allSessionScores.length > 0 ? computeOverallStudentAverage(allSessionScores) : thirdTermAvg;
-
-      const evalScore = annualAvg !== null ? annualAvg : thirdTermAvg !== null ? thirdTermAvg : 70; // default passing if no scores
-
-      let defaultAction: RolloverStudentDecision['action'] = 'Promote';
-      let decisionText = `Promoted to ${nextClass}`;
-
-      if (isGraduating) {
+      let defaultAction: RolloverStudentDecision['action'] = 'Skip';
+      let decisionText = annual.promotionStatus;
+      if (annual.promotionStatus === 'Pending' || annual.promotionStatus === 'Manual Review Required' || annualAvg === null) {
+        defaultAction = 'Skip';
+      } else if (isGraduating) {
         defaultAction = 'Graduate';
         decisionText = 'Graduated (Alumni)';
-      } else if (evalScore >= passCutoff) {
+      } else if (annualAvg >= passCutoff) {
         defaultAction = 'Promote';
         decisionText = `Promoted to ${nextClass}`;
-      } else if (evalScore >= trialCutoff) {
+      } else if (annualAvg >= trialCutoff) {
         defaultAction = 'PromoteOnTrial';
         decisionText = `Promoted on Trial to ${nextClass}`;
       } else {
@@ -154,7 +143,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
         studentId: st.StudentID,
         studentName: st.FullName,
         currentClass,
-        targetClass: defaultAction === 'Repeat' ? currentClass : nextClass,
+        targetClass: defaultAction === 'Repeat' || defaultAction === 'Skip' ? currentClass : nextClass,
         action: defaultAction,
         annualAverage: annualAvg,
         thirdTermAverage: thirdTermAvg,
@@ -164,7 +153,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     });
 
     setStudentDecisions(decisions);
-  }, [students, allScores, fromSession, passCutoff, trialCutoff]);
+  }, [students, allScores, subjectsList, fromSession, passCutoff, trialCutoff]);
 
   // Handle manual override for a student
   const handleStudentActionChange = (studentId: string, action: RolloverStudentDecision['action'], customTargetClass?: string) => {
@@ -276,8 +265,9 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     const repeat = list.filter((d) => d.action === 'Repeat').length;
     const graduate = list.filter((d) => d.action === 'Graduate').length;
     const custom = list.filter((d) => d.action === 'Custom').length;
+    const skipped = list.filter((d) => d.action === 'Skip').length;
 
-    return { total, promoted, trial, repeat, graduate, custom };
+    return { total, promoted, trial, repeat, graduate, custom, skipped };
   }, [studentDecisions]);
 
   // Execute Rollover
