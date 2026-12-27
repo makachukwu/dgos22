@@ -19,5 +19,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Full-project typecheck (pre-existing App.tsx issues are non-blocking)
+        run: pnpm lint
+        continue-on-error: true
+      - run: pnpm exec tsc --noEmit -p tsconfig.grading.json
       - run: pnpm exec tsx scripts/grading-regression.test.ts
       - run: pnpm build
