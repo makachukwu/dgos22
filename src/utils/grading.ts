@@ -1804,11 +1804,10 @@ export function computeClassRankings(
         return String(b.UpdatedAt || '').localeCompare(String(a.UpdatedAt || ''));
       })[0];
     const selectedReligiousSubject = selectedReligiousScore?.Subject?.trim();
-    // Rankings use the same configured class subject list for every pupil.
-    // Religious score aliases are resolved by findScoreForSubject, not by
-    // changing the denominator per student.
+    // Keep one religious-studies slot per pupil according to the existing
+    // CRS/IRS choice, while retaining the same class-wide subject count.
     const studentSubjects = authoritativeSubjects.length > 0
-      ? [...authoritativeSubjects]
+      ? constrainReligiousSubjects(studentClass, authoritativeSubjects, selectedReligiousSubject)
       : [];
     const effectiveStudentSubjects =
       studentSubjects.length > 0
