@@ -164,7 +164,10 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
       let targetClass = current.targetClass;
       let decisionText = current.promotionDecisionText;
 
-      if (action === 'Promote') {
+      if (action === 'Skip') {
+        targetClass = current.currentClass;
+        decisionText = current.promotionDecisionText || 'Held for Review';
+      } else if (action === 'Promote') {
         targetClass = getNextClassName(current.currentClass);
         decisionText = `Promoted to ${targetClass}`;
       } else if (action === 'PromoteOnTrial') {
@@ -442,7 +445,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
       {activeSubTab === 'preview' && (
         <div className="space-y-4">
           {/* Promotion Criteria & Quick Metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-7 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
               <span className="text-[11px] font-bold text-slate-400 uppercase block">Total Pupils</span>
               <span className="text-xl font-black text-slate-900">{metrics.total}</span>
@@ -462,6 +465,10 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
             <div className="bg-purple-50 border border-purple-200 rounded-xl p-3 shadow-xs">
               <span className="text-[11px] font-bold text-purple-700 uppercase block">Graduating (Alumni)</span>
               <span className="text-xl font-black text-purple-800">{metrics.graduate}</span>
+            </div>
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 shadow-xs">
+              <span className="text-[11px] font-bold text-rose-700 uppercase block">Held for Review</span>
+              <span className="text-xl font-black text-rose-800">{metrics.skipped}</span>
             </div>
             <div className="bg-slate-900 text-white rounded-xl p-3 shadow-xs flex flex-col justify-between">
               <span className="text-[10px] font-bold text-slate-400 uppercase block">Next Active Session</span>
@@ -635,6 +642,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
                                     : 'bg-slate-50 text-slate-800 border-slate-300'
                                 }`}
                               >
+                                <option value="Skip">Hold for Review</option>
                                 <option value="Promote">Promote</option>
                                 <option value="PromoteOnTrial">Promote on Trial</option>
                                 <option value="Repeat">Repeat Class</option>
