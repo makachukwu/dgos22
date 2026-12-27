@@ -38,7 +38,7 @@ const sevenOfNine = [
 ];
 assert.equal(annual(sevenOfNine).recordedAssessmentCount, 7);
 assert.equal(annual(sevenOfNine).promotionStatus, 'Manual Review Required');
-const eightOfNine = [...sevenOfNine, score('A', 'Second Term', 'Mathematics', null, 20, null)];
+const eightOfNine = sevenOfNine.map((row) => row.Term === 'Second Term' ? { ...row, CA2: 20 } : row);
 assert.equal(annual(eightOfNine).recordedAssessmentCount, 8);
 assert.equal(annual(eightOfNine).promotionStatus, 'Promoted to Primary 2');
 
