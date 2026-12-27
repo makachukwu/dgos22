@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/utils/grading.ts",
+    "src/components/AdminDashboard.tsx",
+    "src/components/CumulativeBroadsheet.tsx",
+    "src/components/ReportCardEntry.tsx",
+    "src/components/SessionRolloverEngine.tsx",
+    "src/components/StudentReportCardModal.tsx",
+    "src/services/firebaseService.ts",
+    "src/types.ts",
+    "scripts/grading-regression.test.ts"
+  ],
+  "exclude": [
+    "src/App.tsx"
+  ]
+}
