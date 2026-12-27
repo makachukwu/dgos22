@@ -859,7 +859,7 @@ export const ReportCardEntry: React.FC<ReportCardEntryProps> = ({
 
   const liveAverageStats = useMemo(() => {
     return calculateStudentOverallAverage(
-      computedList.filter((subject) => subject.isComplete)
+      computedList.map((subject) => ({ subject: subject.subject, total: subject.total }))
     );
   }, [computedList]);
 
