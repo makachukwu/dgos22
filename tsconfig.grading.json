@@ -1,7 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node", "vite/client"]
+    "types": [
+      "vite/client",
+      "node"
+    ]
   },
   "include": [
     "src/vite-env.d.ts",
@@ -17,10 +20,5 @@
   ],
   "exclude": [
     "src/App.tsx"
-  ],
-  "compilerOptions": {
-    "types": [
-      "vite/client"
-    ]
-  }
+  ]
 }
