@@ -6541,11 +6541,13 @@ export async function executeSessionRollover(options: {
         graduated++;
       }
 
-      // Update Student's enrolled class in students collection
-      batch.update(stRef, {
-        Class: newClass,
-        UpdatedAt: new Date().toISOString()
-      });
+      // A Skip decision records the review status but never changes the pupil's class.
+      if (dec.action !== 'Skip') {
+        batch.update(stRef, {
+          Class: newClass,
+          UpdatedAt: new Date().toISOString()
+        });
+      }
 
       // Save promotion decision in currentSession's Third Term StudentSummary
       const summaryDocId = getSummaryDocId(dec.studentId, currentSession, 'Third Term');
@@ -6592,7 +6594,7 @@ export async function executeSessionRollover(options: {
 
     return {
       success: true,
-      message: `Academic Session Rollover Completed! Successfully transitioned ${promoted} pupils to next grade level, held ${repeated} repeaters, and archived ${graduated} graduating pupils into Alumni.`,
+      message: `Academic Session Rollover Completed! Promoted ${promoted}, held ${repeated} repeaters, graduated ${graduated}, and left ${studentDecisions.filter((d) => d.action === 'Skip').length} pupils in their current classes for review.`,
       summary: {
         total: studentDecisions.length,
         promoted,
