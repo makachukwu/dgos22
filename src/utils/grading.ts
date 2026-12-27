@@ -1648,7 +1648,7 @@ export function getSubjectScoreTotal(
   const hasComponents = ca1 !== null || ca2 !== null || exam !== null;
 
   if (hasComponents) {
-    if (ca1 === null || ca2 === null || exam === null) return null;
+    // Missing components contribute zero; presence is tracked separately by hasRecordedScoreValue.
     return calculateSubjectTotal(ca1, ca2, exam);
   }
 
@@ -1656,8 +1656,9 @@ export function getSubjectScoreTotal(
 }
 
 /**
- * Calculate student overall average for a term.
- * If a CA or Exam field is left blank, that subject's Total is EXCLUDED from average, not counted as zero.
+ * Calculate an average across the complete expected subject list.
+ * Missing subjects/components contribute zero; completedCount still reports
+ * how many subject totals have at least one recorded assessment component.
  */
 export function calculateStudentOverallAverage(
   subjectScores: Array<{ subject: string; total: number | null }>
@@ -1677,11 +1678,11 @@ export function calculateStudentOverallAverage(
     }
   }
 
-  if (completedCount === 0) {
-    return { completedCount: 0, totalMarks: 0, average: null };
+  if (subjectScores.length === 0 || completedCount === 0) {
+    return { completedCount, totalMarks, average: null };
   }
 
-  const average = Math.round((totalMarks / completedCount) * 100) / 100;
+  const average = Math.round((totalMarks / subjectScores.length) * 100) / 100;
   return { completedCount, totalMarks, average };
 }
 
