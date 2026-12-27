@@ -225,6 +225,8 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     displayedStudents.forEach((st) => {
       const current = updated[st.StudentID];
       if (!current) return;
+      // Bulk actions must not bypass the individual review gate.
+      if (current.action === 'Skip' && action !== 'Skip') return;
 
       let targetClass = current.targetClass;
       let decisionText = current.promotionDecisionText;
