@@ -285,7 +285,8 @@ export const StudentReportCardModal: React.FC<StudentReportCardModalProps> = ({
         safeSession,
         safeTerm,
         classAuthoritativeSubjects,
-        subjectsList
+        subjectsList,
+        { allSummaries }
       );
     } catch {
       return [];
