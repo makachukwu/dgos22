@@ -150,6 +150,9 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
         annualAverage: annualAvg,
         thirdTermAverage: thirdTermAvg,
         promotionDecisionText: decisionText,
+        completionPercentage: annual.completionPercentage,
+        recordedAssessmentCount: annual.recordedAssessmentCount,
+        expectedAssessmentCount: annual.expectedAssessmentCount,
         isCustomOverride: false
       };
     });
@@ -651,6 +654,12 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
                                 <option value="Graduate">Graduate (Alumni)</option>
                                 <option value="Custom">Custom Transfer</option>
                               </select>
+
+                              {dec.action === 'Skip' && (
+                                <span className="text-[10px] font-semibold text-rose-700">
+                                  {dec.promotionDecisionText} · {dec.completionPercentage?.toFixed(1) ?? '0.0'}% complete
+                                </span>
+                              )}
 
                               {dec.isCustomOverride && (
                                 <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded font-bold border border-amber-200">
