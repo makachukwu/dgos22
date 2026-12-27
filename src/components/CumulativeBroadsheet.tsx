@@ -10,6 +10,7 @@ import {
 import {
   computeAnnualCumulativeForStudent,
   getAuthoritativeSubjectsForClass,
+  getStudentReligiousStudiesChoice,
   getEffectiveSubjectsForClass,
   isMatchingClass,
   isMatchingSession,
@@ -95,11 +96,17 @@ export const CumulativeBroadsheet: React.FC<CumulativeBroadsheetProps> = ({
   // 3. Compute annual cumulative metrics for each student in the class
   const studentCumulativeRows = useMemo(() => {
     const list = classStudents.map((st) => {
+      const studentReligiousChoice = getStudentReligiousStudiesChoice(
+        st.StudentID, allScores, allSummaries, st.Class || className, subjectsList, 'Third Term', session
+      );
+      const studentClassSubjects = getAuthoritativeSubjectsForClass(
+        st.Class || className, subjectsList, studentReligiousChoice
+      );
       const summary = computeAnnualCumulativeForStudent(
         st.StudentID,
         session,
         allScores,
-        authoritativeSubjects,
+        studentClassSubjects.length > 0 ? studentClassSubjects : authoritativeSubjects,
         st.Class || className
       );
 
@@ -111,7 +118,8 @@ export const CumulativeBroadsheet: React.FC<CumulativeBroadsheetProps> = ({
           isMatchingTerm(sm.Term, 'Third Term')
       );
 
-      const decision = savedSum?.PromotionDecision || summary.promotionStatus;
+      const requiresReview = summary.promotionStatus === 'Pending' || summary.promotionStatus === 'Manual Review Required';
+      const decision = requiresReview ? summary.promotionStatus : (savedSum?.PromotionDecision || summary.promotionStatus);
 
       return {
         student: st,
@@ -121,8 +129,8 @@ export const CumulativeBroadsheet: React.FC<CumulativeBroadsheetProps> = ({
       };
     });
 
-    // Rank only students with a computed annual average. Missing assessments must not
-    // be treated as zero, because that can incorrectly award first place to an ungraded row.
+    // Rank pupils with any recorded annual assessment. Missing subjects/terms are
+    // already zero in the shared class-wide annual calculation.
     list.sort((a, b) => {
       if (a.cumAvg === null && b.cumAvg !== null) return 1;
       if (a.cumAvg !== null && b.cumAvg === null) return -1;
