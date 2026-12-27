@@ -2279,12 +2279,9 @@ export interface AnnualStudentCumulativeSummary {
   hasFirstTermData: boolean;
   hasSecondTermData: boolean;
   hasThirdTermData: boolean;
-}
-
-/**
- * Compute the complete 3-term Annual Cumulative Summary for a student
- */
-export function computeAnnualCumulativeForStudent(
+  recordedAssessmentCount: number;
+  expectedAssessmentCount: number;
+  completionexport function computeAnnualCumulativeForStudent(
   studentId: string,
   session: string = '',
   allScores: SubjectScore[] = [],
@@ -2292,104 +2289,108 @@ export function computeAnnualCumulativeForStudent(
   currentClass: string = ''
 ): AnnualStudentCumulativeSummary {
   const cleanId = String(studentId || '').trim().toLowerCase();
-  const safeSubjects = (authoritativeSubjects || []).filter(Boolean);
-
-  // Helper to calculate a term's average for this student
-  const getTermSubjectScores = (term: TermType) => {
-    return (allScores || []).filter(
-      (s) =>
-        s &&
-        isMatchingStudentId(s.StudentID, cleanId) &&
-        isMatchingTerm(s.Term, term) &&
-        isMatchingSession(s.Session, session)
-    );
-  };
-
+  const subjects = [...new Set((authoritativeSubjects || []).map((s) => String(s || '').trim()).filter(Boolean))];
+  const getTermSubjectScores = (term: TermType) => (allScores || []).filter(
+    (s) => s && isMatchingStudentId(s.StudentID, cleanId) &&
+      isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
+  );
   const firstTermScores = getTermSubjectScores('First Term');
   const secondTermScores = getTermSubjectScores('Second Term');
   const thirdTermScores = getTermSubjectScores('Third Term');
+  const termScoreSets = [firstTermScores, secondTermScores, thirdTermScores];
 
-  const effectiveSubjects = getEffectiveSubjectsForStudent(safeSubjects, [
-    ...firstTermScores,
-    ...secondTermScores,
-    ...thirdTermScores
-  ]);
-
-  const calcTermAvg = (scores: SubjectScore[]) => {
-    const valid = effectiveSubjects
-      .map((subj) => {
-        const match = findScoreForSubject(scores, subj, effectiveSubjects);
-        if (!match) return null;
-        return getSubjectScoreTotal(match);
-      })
-      .filter((val): val is number => val !== null && !isNaN(val));
-    if (valid.length === 0) return null;
-    const sum = valid.reduce((acc, cur) => acc + cur, 0);
-    return Math.round((sum / valid.length) * 10) / 10;
-  };
-
-  const firstTermAvg = calcTermAvg(firstTermScores);
-  const secondTermAvg = calcTermAvg(secondTermScores);
-  const thirdTermAvg = calcTermAvg(thirdTermScores);
-
-  const subjectBreakdown: AnnualSubjectCumulative[] = effectiveSubjects.map((subj) => {
-    const findScore = (scores: SubjectScore[]) => {
-      const match = findScoreForSubject(scores, subj, effectiveSubjects);
-      if (!match) return null;
-      return getSubjectScoreTotal(match);
-    };
-
-    const t1 = findScore(firstTermScores);
-    const t2 = findScore(secondTermScores);
-    const t3 = findScore(thirdTermScores);
-
-    const availableTerms = [t1, t2, t3].filter((val): val is number => val !== null);
-    const cumTotal = availableTerms.length > 0 ? availableTerms.reduce((a, b) => a + b, 0) : null;
-    const cumAvg = availableTerms.length > 0 ? Math.round((cumTotal! / availableTerms.length) * 10) / 10 : null;
-    const gradeInfo = getGradeAndRemark(cumAvg);
-
+  let recordedAssessmentCount = 0;
+  let firstTermExamCount = 0;
+  let secondTermExamCount = 0;
+  let thirdTermExamCount = 0;
+  const subjectRecords = subjects.map((subject) => {
+    const matches = termScoreSets.map((scores) => findScoreForSubject(scores, subject, subjects));
+    matches.forEach((score, index) => {
+      if (!score) return;
+      if (toFiniteScoreNumber(score.CA1) !== null) recordedAssessmentCount++;
+      if (toFiniteScoreNumber(score.CA2) !== null) recordedAssessmentCount++;
+      if (toFiniteScoreNumber(score.Exam) !== null) {
+        recordedAssessmentCount++;
+        if (index === 0) firstTermExamCount++;
+        if (index === 1) secondTermExamCount++;
+        if (index === 2) thirdTermExamCount++;
+      }
+    });
+    const totals = matches.map((score) => score ? (getSubjectScoreTotal(score) ?? 0) : 0);
+    const hasAny = matches.some((score) => score && hasRecordedScoreValue(score));
+    const cumulativeTotal = hasAny ? totals.reduce((sum, value) => sum + value, 0) : null;
+    const cumulativeAverage = hasAny ? Math.round((totals.reduce((sum, value) => sum + value, 0) / 3) * 10) / 10 : null;
+    const gradeInfo = getGradeAndRemark(cumulativeAverage);
     return {
-      subject: subj,
-      firstTermTotal: t1,
-      secondTermTotal: t2,
-      thirdTermTotal: t3,
-      cumulativeTotal: cumTotal,
-      cumulativeAverage: cumAvg,
+      subject,
+      firstTermTotal: matches[0] && hasRecordedScoreValue(matches[0]) ? totals[0] : 0,
+      secondTermTotal: matches[1] && hasRecordedScoreValue(matches[1]) ? totals[1] : 0,
+      thirdTermTotal: matches[2] && hasRecordedScoreValue(matches[2]) ? totals[2] : 0,
+      cumulativeTotal,
+      cumulativeAverage,
       grade: gradeInfo.grade,
-      remark: gradeInfo.remark,
+      remark: gradeInfo.remark
     };
   });
 
-  // Calculate annual cumulative average from graded subjects
-  const gradedSubjects = subjectBreakdown.filter((s) => s.cumulativeAverage !== null);
-  let annualCumulativeAverage: number | null = null;
-  if (gradedSubjects.length > 0) {
-    const totalAvgSum = gradedSubjects.reduce((acc, cur) => acc + (cur.cumulativeAverage || 0), 0);
-    annualCumulativeAverage = Math.round((totalAvgSum / gradedSubjects.length) * 10) / 10;
-  }
-
-  const annualGradeInfo = getGradeAndRemark(annualCumulativeAverage);
+  const expectedAssessmentCount = subjects.length * 9;
+  const completionPercentage = expectedAssessmentCount > 0
+    ? Math.round((recordedAssessmentCount / expectedAssessmentCount) * 10000) / 100
+    : 0;
+  const hasFirstTermData = firstTermScores.some(hasRecordedScoreValue);
+  const hasSecondTermData = secondTermScores.some(hasRecordedScoreValue);
+  const hasThirdTermData = thirdTermScores.some(hasRecordedScoreValue);
+  const termAverage = (scores: SubjectScore[]) => {
+    if (!scores.some(hasRecordedScoreValue) || subjects.length === 0) return null;
+    const sum = subjects.reduce((total, subject) => {
+      const score = findScoreForSubject(scores, subject, subjects);
+      return total + (score ? (getSubjectScoreTotal(score) ?? 0) : 0);
+    }, 0);
+    return Math.round((sum / subjects.length) * 10) / 10;
+  };
+  const firstTermAverage = termAverage(firstTermScores);
+  const secondTermAverage = termAverage(secondTermScores);
+  const thirdTermAverage = termAverage(thirdTermScores);
+  const annualCumulativeAverage = subjectRecords.length > 0 && subjectRecords.some((s) => s.cumulativeAverage !== null)
+    ? Math.round((subjectRecords.reduce((sum, item) => sum + (item.cumulativeAverage ?? 0), 0) / subjectRecords.length) * 10) / 10
+    : null;
   const nextClass = getNextClassName(currentClass);
-  const isPassed = annualCumulativeAverage !== null && annualCumulativeAverage >= 50;
-  const promotionStatus =
-    annualCumulativeAverage === null
-      ? 'Awaiting Full Assessment'
-      : isPassed
-      ? `Promoted to ${nextClass}`
-      : `Advised to Repeat ${currentClass || 'Current Class'}`;
-
+  const anyEntireTermExamMissing = firstTermExamCount === 0 || secondTermExamCount === 0 || thirdTermExamCount === 0;
+  let promotionStatus: string;
+  if (anyEntireTermExamMissing) {
+    promotionStatus = 'Pending';
+  } else if (completionPercentage < 80) {
+    promotionStatus = 'Manual Review Required';
+  } else if (annualCumulativeAverage === null) {
+    promotionStatus = 'Pending';
+  } else if (isGraduatingClass(currentClass)) {
+    promotionStatus = 'Graduate';
+  } else if (annualCumulativeAverage >= 50) {
+    promotionStatus = `Promoted to ${nextClass}`;
+  } else if (annualCumulativeAverage >= 45) {
+    promotionStatus = `Promoted on Trial to ${nextClass}`;
+  } else {
+    promotionStatus = `Advised to Repeat ${currentClass || 'Current Class'}`;
+  }
+  const annualGradeInfo = getGradeAndRemark(annualCumulativeAverage);
   return {
-    firstTermAverage: firstTermAvg,
-    secondTermAverage: secondTermAvg,
-    thirdTermAverage: thirdTermAvg,
+    firstTermAverage,
+    secondTermAverage,
+    thirdTermAverage,
     annualCumulativeAverage,
     annualGrade: annualGradeInfo.grade,
     annualRemark: annualGradeInfo.remark,
     promotionStatus,
     promotedToClass: nextClass,
-    subjectBreakdown,
-    hasFirstTermData: firstTermScores.length > 0,
-    hasSecondTermData: secondTermScores.length > 0,
+    subjectBreakdown: subjectRecords,
+    hasFirstTermData,
+    hasSecondTermData,
+    hasThirdTermData,
+    recordedAssessmentCount,
+    expectedAssessmentCount,
+    completionPercentage
+  };
+}sSecondTermData: secondTermScores.length > 0,
     hasThirdTermData: thirdTermScores.length > 0,
   };
 }
