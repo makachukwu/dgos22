@@ -41,6 +41,17 @@ assert.equal(annual(sevenOfNine).promotionStatus, 'Manual Review Required');
 const eightOfNine = sevenOfNine.map((row) => row.Term === 'Second Term' ? { ...row, CA2: 20 } : row);
 assert.equal(annual(eightOfNine).recordedAssessmentCount, 8);
 assert.equal(annual(eightOfNine).promotionStatus, 'Promoted to Primary 2');
+const fiveSubjects = ['Mathematics', 'English', 'Science', 'History', 'ICT'];
+const exactEighty = terms.flatMap((term) =>
+  fiveSubjects.slice(0, 4).map((subject) => score('A', term, subject, 20, 20, 60))
+);
+const exactEightyResult = computeAnnualCumulativeForStudent('A', session, exactEighty, fiveSubjects, 'Primary 1');
+assert.equal(exactEightyResult.expectedAssessmentCount, 45);
+assert.equal(exactEightyResult.recordedAssessmentCount, 36);
+assert.equal(exactEightyResult.completionPercentage, 80);
+assert.equal(exactEightyResult.promotionStatus, 'Promoted to Primary 2', 'Exactly 80% must pass the completion gate');
+const belowEighty = exactEighty.map((item, index) => index === 0 ? { ...item, CA1: null } : item);
+assert.equal(computeAnnualCumulativeForStudent('A', session, belowEighty, fiveSubjects, 'Primary 1').promotionStatus, 'Manual Review Required');
 
 // Missing every exam in one term takes priority over the 80% check.
 const missingSecondTermExam = [
