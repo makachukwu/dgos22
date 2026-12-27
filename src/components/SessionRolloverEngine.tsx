@@ -158,7 +158,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     });
 
     setStudentDecisions(decisions);
-  }, [students, allScores, subjectsList, fromSession, passCutoff, trialCutoff]);
+  }, [students, allScores, allSummaries, subjectsList, fromSession, passCutoff, trialCutoff]);
 
   // Handle manual override for a student
   const handleStudentActionChange = (studentId: string, action: RolloverStudentDecision['action'], customTargetClass?: string) => {
