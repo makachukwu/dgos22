@@ -1803,7 +1803,8 @@ export function computeClassRankings(
         if (posDiff !== 0) return posDiff;
         return String(b.UpdatedAt || '').localeCompare(String(a.UpdatedAt || ''));
       })[0];
-    const selectedReligiousSubject = selectedReligiousScore?.Subject?.trim();
+    const selectedReligiousSubject = selectedReligiousScore?.Subject?.trim() ||
+      getStudentReligiousStudiesChoice(student.StudentID, allScores, [], studentClass, subjectRules || [], term, session);
     // Keep one religious-studies slot per pupil according to the existing
     // CRS/IRS choice, while retaining the same class-wide subject count.
     const studentSubjects = authoritativeSubjects.length > 0
