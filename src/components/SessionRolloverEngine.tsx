@@ -153,9 +153,6 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
         recordedAssessmentCount: annual.recordedAssessmentCount,
         expectedAssessmentCount: annual.expectedAssessmentCount,
         promotionDecisionText: decisionText,
-        completionPercentage: annual.completionPercentage,
-        recordedAssessmentCount: annual.recordedAssessmentCount,
-        expectedAssessmentCount: annual.expectedAssessmentCount,
         isCustomOverride: false
       };
     });
