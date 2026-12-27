@@ -192,7 +192,7 @@ export const StudentReportCardModal: React.FC<StudentReportCardModalProps> = ({
         allScores,
         safeSession,
         safeTerm,
-        classAuthoritativeSubjects
+        authoritativeSubjects
       );
     } catch (e) {
       console.error('Failed to compute subject positions:', e);
