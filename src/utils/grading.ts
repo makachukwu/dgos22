@@ -1773,7 +1773,10 @@ export function computeClassRankings(
   options?: { minRequiredSubjects?: number; allSummaries?: StudentSummary[] }
 ): ClassRankingItem[] {
   const validStudents = (classStudents || []).filter((s) => s && s.StudentID);
-  const totalSubjectsAvailable = authoritativeSubjects?.length || 0;
+  // Resolve a single class-wide curriculum even when no configured list is supplied.
+  const classIds = new Set(validStudents.map((student) => student.StudentID));
+  const classSubjects = getEffectiveSubjectsForClass(authoritativeSubjects, classIds, allScores, term, session);
+  const totalSubjectsAvailable = classSubjects.length;
 
   const rawList = validStudents.map((student) => {
     const studentClass = student.Class || '';
@@ -1815,8 +1818,8 @@ export function computeClassRankings(
       ) || selectedReligiousScore?.Subject?.trim();
     // Keep one religious-studies slot per pupil according to the existing
     // CRS/IRS choice, while retaining the same class-wide subject count.
-    const studentSubjects = authoritativeSubjects.length > 0
-      ? constrainReligiousSubjects(studentClass, authoritativeSubjects, selectedReligiousSubject)
+    const studentSubjects = classSubjects.length > 0
+      ? constrainReligiousSubjects(studentClass, classSubjects, selectedReligiousSubject)
       : [];
     const effectiveStudentSubjects =
       studentSubjects.length > 0
@@ -1862,7 +1865,10 @@ export function computeClassRankings(
       }
     }
 
-    const hasCompleted = studentScores.some(hasRecordedScoreValue);
+    // Unconfigured historical subjects must not make a pupil rank-eligible.
+    const hasCompleted = studentSubjects.length > 0
+      ? studentSubjects.some((subject) => hasRecordedScoreValue(findScoreForSubject(studentScores, subject, studentSubjects)))
+      : studentScores.some(hasRecordedScoreValue);
     const denominator = studentSubjectCount || completedSubjectsCount;
     const averageScore = hasCompleted && denominator > 0
       ? Number((totalScore / denominator).toFixed(1))
@@ -2244,11 +2250,14 @@ export function computeAnnualCumulativeForStudent(
   const completionPercentage = expectedAssessmentCount > 0
     ? Math.round((recordedAssessmentCount / expectedAssessmentCount) * 10000) / 100
     : 0;
-  const hasFirstTermData = firstTermScores.some(hasRecordedScoreValue);
-  const hasSecondTermData = secondTermScores.some(hasRecordedScoreValue);
-  const hasThirdTermData = thirdTermScores.some(hasRecordedScoreValue);
+  const hasTermData = (scores: SubjectScore[]) => subjects.some((subject) =>
+    hasRecordedScoreValue(findScoreForSubject(scores, subject, subjects))
+  );
+  const hasFirstTermData = hasTermData(firstTermScores);
+  const hasSecondTermData = hasTermData(secondTermScores);
+  const hasThirdTermData = hasTermData(thirdTermScores);
   const termAverage = (scores: SubjectScore[]) => {
-    if (!scores.some(hasRecordedScoreValue) || subjects.length === 0) return null;
+    if (!hasTermData(scores) || subjects.length === 0) return null;
     const sum = subjects.reduce((total, subject) => {
       const score = findScoreForSubject(scores, subject, subjects);
       return total + (score ? (getSubjectScoreTotal(score) ?? 0) : 0);
