@@ -1804,10 +1804,12 @@ export function computeClassRankings(
         return String(b.UpdatedAt || '').localeCompare(String(a.UpdatedAt || ''));
       })[0];
     const selectedReligiousSubject = selectedReligiousScore?.Subject?.trim();
-    const studentSubjects =
-      authoritativeSubjects.length > 0
-        ? constrainReligiousSubjects(studentClass, authoritativeSubjects, selectedReligiousSubject)
-        : [];
+    // Rankings use the same configured class subject list for every pupil.
+    // Religious score aliases are resolved by findScoreForSubject, not by
+    // changing the denominator per student.
+    const studentSubjects = authoritativeSubjects.length > 0
+      ? [...authoritativeSubjects]
+      : [];
     const effectiveStudentSubjects =
       studentSubjects.length > 0
         ? getEffectiveSubjectsForStudent(studentSubjects, studentScores)
@@ -1852,40 +1854,15 @@ export function computeClassRankings(
       }
     }
 
-    const hasCompleted = completedSubjectsCount > 0;
-    const averageScore = hasCompleted
-      ? Number((totalScore / completedSubjectsCount).toFixed(1))
+    const hasCompleted = studentScores.some(hasRecordedScoreValue);
+    const denominator = studentSubjectCount || completedSubjectsCount;
+    const averageScore = hasCompleted && denominator > 0
+      ? Number((totalScore / denominator).toFixed(1))
       : 0;
 
-    const explicitMinThreshold = options?.minRequiredSubjects ?? ruleMinSubjects;
-    let isComplete: boolean;
-
-    if (studentSubjects.length === 0) {
-      isComplete =
-        hasCompleted &&
-        (explicitMinThreshold === undefined || completedSubjectsCount >= explicitMinThreshold);
-    } else if (coreSubjectsCount === studentSubjects.length && explicitMinThreshold === undefined) {
-      // Standard class (all subjects required, e.g. KG/Nursery/Primary/JSS without electives):
-      // every expected subject must be scored.
-      isComplete = completedAuthoritativeCount === studentSubjectCount;
-    } else {
-      // Elective-enabled class (e.g. Senior Secondary or class with optional subjects):
-      // require all core subjects + minimum subject count threshold capped by available subjects.
-      const defaultMinForElectiveClass =
-        level === 'SeniorSecondary'
-          ? Math.min(Math.max(coreSubjectsCount, DEFAULT_SS_MIN_SUBJECTS_FOR_RANKING), studentSubjectCount)
-          : Math.min(Math.max(coreSubjectsCount, 1), studentSubjectCount);
-
-      const minRequiredCount =
-        explicitMinThreshold !== undefined
-          ? Math.min(explicitMinThreshold, studentSubjectCount)
-          : defaultMinForElectiveClass;
-
-      isComplete =
-        hasCompleted &&
-        completedCoreCount === coreSubjectsCount &&
-        completedSubjectsCount >= minRequiredCount;
-    }
+    // A pupil is rank-eligible as soon as any CA/Exam component is recorded,
+    // including a genuine zero. Missing subjects remain zero in the denominator.
+    const isComplete = hasCompleted;
 
     const grade = getGradeAndRemark(hasCompleted ? averageScore : null);
     const effectiveTotalAvailable = Math.max(studentSubjectCount, effectiveStudentSubjects.length);
