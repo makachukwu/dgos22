@@ -53,18 +53,6 @@ assert.equal(exactEightyResult.promotionStatus, 'Promoted to Primary 2', 'Exactl
 const belowEighty = exactEighty.map((item, index) => index === 0 ? { ...item, CA1: null } : item);
 assert.equal(computeAnnualCumulativeForStudent('A', session, belowEighty, fiveSubjects, 'Primary 1').promotionStatus, 'Manual Review Required');
 
-// 36/45 = exactly 80%: this must proceed to the existing promotion criteria.
-const fiveSubjects = ['Mathematics', 'English', 'Science', 'Social Studies', 'French'];
-const exact80Scores = terms.flatMap((term) =>
-  fiveSubjects.map((subject) => score('A', term, subject, 0, null, 0))
-);
-for (let i = 0; i < 6; i++) exact80Scores[i].CA2 = 0;
-const exact80 = computeAnnualCumulativeForStudent('A', session, exact80Scores, fiveSubjects, 'Primary 1');
-assert.equal(exact80.expectedAssessmentCount, 45);
-assert.equal(exact80.recordedAssessmentCount, 36);
-assert.equal(exact80.completionPercentage, 80);
-assert.equal(exact80.promotionStatus, 'Advised to Repeat Primary 1');
-
 // Missing every exam in one term takes priority over the 80% check.
 const missingSecondTermExam = [
   score('A', 'First Term', 'Mathematics', 20, 20, 60),
