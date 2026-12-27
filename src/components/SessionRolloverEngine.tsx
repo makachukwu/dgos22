@@ -41,6 +41,7 @@ import {
   isMatchingStudentId,
   computeAnnualCumulativeForStudent,
   getAuthoritativeSubjectsForClass,
+  getStudentReligiousStudiesChoice,
   SESSIONS_LIST
 } from '../utils/grading';
 
@@ -116,7 +117,8 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
       const currentClass = st.Class;
       const isGraduating = isGraduatingClass(currentClass);
       const nextClass = isGraduating ? 'Graduated (Alumni)' : getNextClassName(currentClass);
-      const classSubjects = getAuthoritativeSubjectsForClass(currentClass, subjectsList);
+      const religiousChoice = getStudentReligiousStudiesChoice(st.StudentID, allScores, allSummaries, currentClass, subjectsList, 'Third Term', fromSession);
+      const classSubjects = getAuthoritativeSubjectsForClass(currentClass, subjectsList, religiousChoice);
       const annual = computeAnnualCumulativeForStudent(st.StudentID, fromSession, allScores, classSubjects, currentClass);
       const annualAvg = annual.annualCumulativeAverage;
       const thirdTermAvg = annual.thirdTermAverage;
