@@ -2052,121 +2052,49 @@ export function computeSubjectPositionsForStudent(
   authoritativeSubjects: string[] = []
 ): Record<string, string> {
   const result: Record<string, string> = {};
-  if (!student || !student.StudentID || !classStudents || classStudents.length === 0) return result;
+  if (!student?.StudentID || !Array.isArray(classStudents) || classStudents.length === 0) return result;
 
-  // Filter classmates in same class
-  const peers = classStudents.filter((s) => s && isMatchingClass(s.Class, student.Class));
-  const peerIds = peers.map((p) => p.StudentID);
+  const peers = classStudents.filter((peer) => peer && isMatchingClass(peer.Class, student.Class));
+  const peerIds = new Set(peers.map((peer) => String(peer.StudentID || '').trim().toLowerCase()));
+  const termScores = (allScores || []).filter((score) =>
+    score && score.Subject && peerIds.has(String(score.StudentID || '').trim().toLowerCase()) &&
+    isMatchingTerm(score.Term, term) && isMatchingSession(score.Session, session)
+  );
+  const subjects = [...new Set((authoritativeSubjects || []).map((subject) => String(subject || '').trim()).filter(Boolean))];
+  const subjectsToRank = subjects.length > 0
+    ? subjects
+    : [...new Set(termScores.map((score) => String(score.Subject || '').trim()).filter(Boolean))];
 
-  const peerTermScores: Array<{ score: SubjectScore; total: number }> = [];
-  for (const s of (allScores || [])) {
-    if (!s || !s.Subject) continue;
-    const computedTotal = getSubjectScoreTotal(s);
-    if (
-      isMatchingTerm(s.Term, term) &&
-      isMatchingSession(s.Session, session) &&
-      computedTotal !== null &&
-      !isNaN(computedTotal) &&
-      peerIds.some((pId) => isMatchingStudentId(pId, s.StudentID))
-    ) {
-      peerTermScores.push({ score: s, total: computedTotal });
-    }
-  }
-
-  const hasCombinedInAuth = (authoritativeSubjects || []).some((subj) => isCombinedReligiousLabel(subj));
-  const hasCombinedInScores = peerTermScores.some(({ score }) => isCombinedReligiousLabel(String(score.Subject || '')));
-  const combineChristianUnderGeneric = hasCombinedInAuth || hasCombinedInScores;
-
-  // Group all scores in this class for the term & session by canonical subject key
-  const subjectScoresMap: Record<
-    string,
-    Array<{ studentId: string; total: number; rawKeys: Set<string>; authKeys: Set<string> }>
-  > = {};
-
-  for (const { score: s, total: computedTotal } of peerTermScores) {
-    const rawKey = String(s.Subject).trim().toLowerCase();
-    const matchedAuth =
-      authoritativeSubjects.length > 0
-        ? authoritativeSubjects.find((a) => isSubjectNormalizedMatch(a, s.Subject)) ||
-          authoritativeSubjects.find((a) => isMatchingSubject(a, s.Subject, authoritativeSubjects))
-        : undefined;
-
-    let subjKey: string;
-    if (matchedAuth) {
-      subjKey = cleanSubjectText(matchedAuth) || matchedAuth.trim().toLowerCase();
-    } else {
-      const relAlias = getKnownSubjectAliasKey(s.Subject);
-      if (relAlias === 'alias:crs' && combineChristianUnderGeneric) {
-        subjKey = 'alias:religious_generic';
-      } else if (relAlias === 'alias:crs' || relAlias === 'alias:irs' || relAlias === 'alias:religious_generic') {
-        subjKey = relAlias;
-      } else {
-        subjKey = cleanSubjectText(s.Subject) || rawKey;
-      }
+  // Resolve each pupil's row with the same score resolver used by the report card.
+  // This prevents duplicate legacy rows from inflating a pupil's subject position.
+  for (const subject of subjectsToRank) {
+    const subjectEntries: Array<{ studentId: string; total: number }> = [];
+    for (const peer of peers) {
+      const peerScores = termScores.filter((score) => isMatchingStudentId(score.StudentID, peer.StudentID));
+      const matched = findScoreForSubject(peerScores, subject, subjectsToRank);
+      if (!matched || !hasRecordedScoreValue(matched)) continue;
+      const total = getSubjectScoreTotal(matched);
+      if (total === null || !Number.isFinite(total)) continue;
+      subjectEntries.push({ studentId: peer.StudentID, total });
     }
 
-    if (!subjectScoresMap[subjKey]) {
-      subjectScoresMap[subjKey] = [];
-    }
-
-    const authKey = matchedAuth ? matchedAuth.trim().toLowerCase() : null;
-    // Avoid double-counting the same student if they have duplicate alias rows in one term
-    const existingIdx = subjectScoresMap[subjKey].findIndex((e) =>
-      isMatchingStudentId(e.studentId, s.StudentID)
-    );
-    if (existingIdx >= 0) {
-      const entry = subjectScoresMap[subjKey][existingIdx];
-      entry.total = Math.max(entry.total, computedTotal);
-      entry.rawKeys.add(rawKey);
-      if (authKey) entry.authKeys.add(authKey);
-    } else {
-      subjectScoresMap[subjKey].push({
-        studentId: s.StudentID,
-        total: computedTotal,
-        rawKeys: new Set<string>([rawKey]),
-        authKeys: new Set<string>(authKey ? [authKey] : [])
-      });
-    }
-  }
-
-  // Calculate ranks per subject
-  for (const [subjKey, scoreList] of Object.entries(subjectScoresMap)) {
-    // Sort descending by total score
-    scoreList.sort((a, b) => b.total - a.total);
-
-    let currentRank = 1;
-    for (let i = 0; i < scoreList.length; i++) {
-      let rankLabel = '—';
-      if (i > 0 && scoreList[i].total === scoreList[i - 1].total) {
-        // Tied with previous
-        const prevStudentId = scoreList[i - 1].studentId;
-        const prevKey = `${subjKey}__${prevStudentId}`;
-        rankLabel = result[prevKey] || formatOrdinalPosition(currentRank - 1);
-      } else {
-        rankLabel = formatOrdinalPosition(currentRank);
+    subjectEntries.sort((a, b) => b.total - a.total);
+    let rank = 1;
+    let previousTotal: number | null = null;
+    let previousLabel = '';
+    for (const entry of subjectEntries) {
+      const label = previousTotal !== null && entry.total === previousTotal
+        ? previousLabel
+        : formatOrdinalPosition(rank);
+      if (isMatchingStudentId(entry.studentId, student.StudentID)) {
+        const key = cleanSubjectText(subject) || subject.trim().toLowerCase();
+        result[key] = label;
+        result[subject.trim().toLowerCase()] = label;
+        result[key + '__' + student.StudentID] = label;
       }
-
-      const entryKey = `${subjKey}__${scoreList[i].studentId}`;
-      result[entryKey] = rankLabel;
-      for (const rk of scoreList[i].rawKeys) {
-        result[`${rk}__${scoreList[i].studentId}`] = rankLabel;
-      }
-      for (const ak of scoreList[i].authKeys) {
-        result[`${ak}__${scoreList[i].studentId}`] = rankLabel;
-      }
-
-      // If this entry belongs to target student
-      if (isMatchingStudentId(scoreList[i].studentId, student.StudentID)) {
-        result[subjKey] = rankLabel;
-        for (const rk of scoreList[i].rawKeys) {
-          result[rk] = rankLabel;
-        }
-        for (const ak of scoreList[i].authKeys) {
-          result[ak] = rankLabel;
-        }
-      }
-
-      currentRank++;
+      previousTotal = entry.total;
+      previousLabel = label;
+      rank++;
     }
   }
 
