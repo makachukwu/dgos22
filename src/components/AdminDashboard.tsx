@@ -3360,6 +3360,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           allSummaries={allSummaries}
           currentSession={session}
           classesList={effectiveClassesList}
+          subjectsList={subjectsList}
           currentUser={masterAdmin}
           onRefreshData={onRefreshData}
           onSessionRolledOver={(newSession) => onSessionChange(newSession)}

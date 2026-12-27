@@ -3,6 +3,7 @@ import {
   Student,
   SubjectScore,
   StudentSummary,
+  SubjectRule,
   Teacher,
   RolloverStudentDecision,
   RolloverHistoryRecord
@@ -38,8 +39,9 @@ import {
   getNextSession,
   isMatchingClass,
   isMatchingStudentId,
-  computeOverallStudentAverage,
-  calculateAnnualPromotionStatus,
+  computeAnnualCumulativeForStudent,
+  getAuthoritativeSubjectsForClass,
+  getStudentReligiousStudiesChoice,
   SESSIONS_LIST
 } from '../utils/grading';
 
@@ -49,6 +51,7 @@ interface SessionRolloverEngineProps {
   allSummaries: StudentSummary[];
   currentSession: string;
   classesList: string[];
+  subjectsList: SubjectRule[];
   currentUser?: Teacher;
   onRefreshData: () => Promise<void> | void;
   onSessionRolledOver?: (newSession: string) => void;
@@ -60,6 +63,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
   allSummaries,
   currentSession,
   classesList,
+  subjectsList,
   currentUser,
   onRefreshData,
   onSessionRolledOver
@@ -104,45 +108,32 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     loadHistory();
   }, []);
 
-  // Compute decisions for all active students
+  // Calculate each pupil against the configured class subject list.
+  // Incomplete cases are held for review; no fallback scores are fabricated.
   useEffect(() => {
     const decisions: Record<string, RolloverStudentDecision> = {};
 
     students.forEach((st) => {
-      // Calculate 3rd term or annual cumulative score
       const currentClass = st.Class;
       const isGraduating = isGraduatingClass(currentClass);
       const nextClass = isGraduating ? 'Graduated (Alumni)' : getNextClassName(currentClass);
+      const religiousChoice = getStudentReligiousStudiesChoice(st.StudentID, allScores, allSummaries, currentClass, subjectsList, 'Third Term', fromSession);
+      const classSubjects = getAuthoritativeSubjectsForClass(currentClass, subjectsList, religiousChoice);
+      const annual = computeAnnualCumulativeForStudent(st.StudentID, fromSession, allScores, classSubjects, currentClass);
+      const annualAvg = annual.annualCumulativeAverage;
+      const thirdTermAvg = annual.thirdTermAverage;
 
-      // Student's Third Term scores
-      const thirdTermScores = allScores.filter(
-        (s) =>
-          isMatchingStudentId(s.StudentID, st.StudentID) &&
-          s.Session === fromSession &&
-          s.Term === 'Third Term'
-      );
-      const thirdTermAvg =
-        thirdTermScores.length > 0 ? computeOverallStudentAverage(thirdTermScores) : null;
-
-      // Check all 3 terms for this session
-      const allSessionScores = allScores.filter(
-        (s) => isMatchingStudentId(s.StudentID, st.StudentID) && s.Session === fromSession
-      );
-      const annualAvg =
-        allSessionScores.length > 0 ? computeOverallStudentAverage(allSessionScores) : thirdTermAvg;
-
-      const evalScore = annualAvg !== null ? annualAvg : thirdTermAvg !== null ? thirdTermAvg : 70; // default passing if no scores
-
-      let defaultAction: RolloverStudentDecision['action'] = 'Promote';
-      let decisionText = `Promoted to ${nextClass}`;
-
-      if (isGraduating) {
+      let defaultAction: RolloverStudentDecision['action'] = 'Skip';
+      let decisionText = annual.promotionStatus;
+      if (annual.promotionStatus === 'Pending' || annual.promotionStatus === 'Manual Review Required' || annualAvg === null) {
+        defaultAction = 'Skip';
+      } else if (isGraduating) {
         defaultAction = 'Graduate';
         decisionText = 'Graduated (Alumni)';
-      } else if (evalScore >= passCutoff) {
+      } else if (annualAvg >= passCutoff) {
         defaultAction = 'Promote';
         decisionText = `Promoted to ${nextClass}`;
-      } else if (evalScore >= trialCutoff) {
+      } else if (annualAvg >= trialCutoff) {
         defaultAction = 'PromoteOnTrial';
         decisionText = `Promoted on Trial to ${nextClass}`;
       } else {
@@ -154,17 +145,20 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
         studentId: st.StudentID,
         studentName: st.FullName,
         currentClass,
-        targetClass: defaultAction === 'Repeat' ? currentClass : nextClass,
+        targetClass: defaultAction === 'Repeat' || defaultAction === 'Skip' ? currentClass : nextClass,
         action: defaultAction,
         annualAverage: annualAvg,
         thirdTermAverage: thirdTermAvg,
+        completionPercentage: annual.completionPercentage,
+        recordedAssessmentCount: annual.recordedAssessmentCount,
+        expectedAssessmentCount: annual.expectedAssessmentCount,
         promotionDecisionText: decisionText,
         isCustomOverride: false
       };
     });
 
     setStudentDecisions(decisions);
-  }, [students, allScores, fromSession, passCutoff, trialCutoff]);
+  }, [students, allScores, allSummaries, subjectsList, fromSession, passCutoff, trialCutoff]);
 
   // Handle manual override for a student
   const handleStudentActionChange = (studentId: string, action: RolloverStudentDecision['action'], customTargetClass?: string) => {
@@ -175,7 +169,10 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
       let targetClass = current.targetClass;
       let decisionText = current.promotionDecisionText;
 
-      if (action === 'Promote') {
+      if (action === 'Skip') {
+        targetClass = current.currentClass;
+        decisionText = current.promotionDecisionText || 'Held for Review';
+      } else if (action === 'Promote') {
         targetClass = getNextClassName(current.currentClass);
         decisionText = `Promoted to ${targetClass}`;
       } else if (action === 'PromoteOnTrial') {
@@ -228,6 +225,8 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     displayedStudents.forEach((st) => {
       const current = updated[st.StudentID];
       if (!current) return;
+      // Bulk actions must not bypass the individual review gate.
+      if (current.action === 'Skip' && action !== 'Skip') return;
 
       let targetClass = current.targetClass;
       let decisionText = current.promotionDecisionText;
@@ -276,8 +275,9 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
     const repeat = list.filter((d) => d.action === 'Repeat').length;
     const graduate = list.filter((d) => d.action === 'Graduate').length;
     const custom = list.filter((d) => d.action === 'Custom').length;
+    const skipped = list.filter((d) => d.action === 'Skip').length;
 
-    return { total, promoted, trial, repeat, graduate, custom };
+    return { total, promoted, trial, repeat, graduate, custom, skipped };
   }, [studentDecisions]);
 
   // Execute Rollover
@@ -452,7 +452,7 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
       {activeSubTab === 'preview' && (
         <div className="space-y-4">
           {/* Promotion Criteria & Quick Metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-7 gap-3">
             <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
               <span className="text-[11px] font-bold text-slate-400 uppercase block">Total Pupils</span>
               <span className="text-xl font-black text-slate-900">{metrics.total}</span>
@@ -472,6 +472,10 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
             <div className="bg-purple-50 border border-purple-200 rounded-xl p-3 shadow-xs">
               <span className="text-[11px] font-bold text-purple-700 uppercase block">Graduating (Alumni)</span>
               <span className="text-xl font-black text-purple-800">{metrics.graduate}</span>
+            </div>
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 shadow-xs">
+              <span className="text-[11px] font-bold text-rose-700 uppercase block">Held for Review</span>
+              <span className="text-xl font-black text-rose-800">{metrics.skipped}</span>
             </div>
             <div className="bg-slate-900 text-white rounded-xl p-3 shadow-xs flex flex-col justify-between">
               <span className="text-[10px] font-bold text-slate-400 uppercase block">Next Active Session</span>
@@ -645,12 +649,19 @@ export const SessionRolloverEngine: React.FC<SessionRolloverEngineProps> = ({
                                     : 'bg-slate-50 text-slate-800 border-slate-300'
                                 }`}
                               >
+                                <option value="Skip">Hold for Review</option>
                                 <option value="Promote">Promote</option>
                                 <option value="PromoteOnTrial">Promote on Trial</option>
                                 <option value="Repeat">Repeat Class</option>
                                 <option value="Graduate">Graduate (Alumni)</option>
                                 <option value="Custom">Custom Transfer</option>
                               </select>
+
+                              {dec.action === 'Skip' && (
+                                <span className="text-[10px] font-semibold text-rose-700">
+                                  {dec.promotionDecisionText} · {dec.completionPercentage?.toFixed(1) ?? '0.0'}% complete
+                                </span>
+                              )}
 
                               {dec.isCustomOverride && (
                                 <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded font-bold border border-amber-200">

@@ -1,0 +1,27 @@
+name: Grading regression checks
+on:
+  push:
+    branches:
+      - fix/grading-promotion-completion
+  pull_request:
+    branches:
+      - main
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Full-project typecheck (pre-existing App.tsx issues are non-blocking)
+        run: pnpm lint
+        continue-on-error: true
+      - run: pnpm exec tsc --noEmit -p tsconfig.grading.json
+      - run: pnpm exec tsx scripts/grading-regression.test.ts
+      - run: pnpm build

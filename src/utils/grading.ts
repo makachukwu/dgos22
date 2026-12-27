@@ -1648,7 +1648,7 @@ export function getSubjectScoreTotal(
   const hasComponents = ca1 !== null || ca2 !== null || exam !== null;
 
   if (hasComponents) {
-    if (ca1 === null || ca2 === null || exam === null) return null;
+    // Missing components contribute zero; presence is tracked separately by hasRecordedScoreValue.
     return calculateSubjectTotal(ca1, ca2, exam);
   }
 
@@ -1656,8 +1656,9 @@ export function getSubjectScoreTotal(
 }
 
 /**
- * Calculate student overall average for a term.
- * If a CA or Exam field is left blank, that subject's Total is EXCLUDED from average, not counted as zero.
+ * Calculate an average across the complete expected subject list.
+ * Missing subjects/components contribute zero; completedCount still reports
+ * how many subject totals have at least one recorded assessment component.
  */
 export function calculateStudentOverallAverage(
   subjectScores: Array<{ subject: string; total: number | null }>
@@ -1677,11 +1678,11 @@ export function calculateStudentOverallAverage(
     }
   }
 
-  if (completedCount === 0) {
-    return { completedCount: 0, totalMarks: 0, average: null };
+  if (subjectScores.length === 0 || completedCount === 0) {
+    return { completedCount, totalMarks, average: null };
   }
 
-  const average = Math.round((totalMarks / completedCount) * 100) / 100;
+  const average = Math.round((totalMarks / subjectScores.length) * 100) / 100;
   return { completedCount, totalMarks, average };
 }
 
@@ -1769,7 +1770,7 @@ export function computeClassRankings(
   term: TermType,
   authoritativeSubjects: string[] = [],
   subjectRules?: SubjectRule[],
-  options?: { minRequiredSubjects?: number }
+  options?: { minRequiredSubjects?: number; allSummaries?: StudentSummary[] }
 ): ClassRankingItem[] {
   const validStudents = (classStudents || []).filter((s) => s && s.StudentID);
   const totalSubjectsAvailable = authoritativeSubjects?.length || 0;
@@ -1802,11 +1803,21 @@ export function computeClassRankings(
         if (posDiff !== 0) return posDiff;
         return String(b.UpdatedAt || '').localeCompare(String(a.UpdatedAt || ''));
       })[0];
-    const selectedReligiousSubject = selectedReligiousScore?.Subject?.trim();
-    const studentSubjects =
-      authoritativeSubjects.length > 0
-        ? constrainReligiousSubjects(studentClass, authoritativeSubjects, selectedReligiousSubject)
-        : [];
+    const selectedReligiousSubject =
+      getStudentReligiousStudiesChoice(
+        student.StudentID,
+        allScores,
+        options?.allSummaries || [],
+        studentClass,
+        subjectRules || [],
+        term,
+        session
+      ) || selectedReligiousScore?.Subject?.trim();
+    // Keep one religious-studies slot per pupil according to the existing
+    // CRS/IRS choice, while retaining the same class-wide subject count.
+    const studentSubjects = authoritativeSubjects.length > 0
+      ? constrainReligiousSubjects(studentClass, authoritativeSubjects, selectedReligiousSubject)
+      : [];
     const effectiveStudentSubjects =
       studentSubjects.length > 0
         ? getEffectiveSubjectsForStudent(studentSubjects, studentScores)
@@ -1851,40 +1862,15 @@ export function computeClassRankings(
       }
     }
 
-    const hasCompleted = completedSubjectsCount > 0;
-    const averageScore = hasCompleted
-      ? Number((totalScore / completedSubjectsCount).toFixed(1))
+    const hasCompleted = studentScores.some(hasRecordedScoreValue);
+    const denominator = studentSubjectCount || completedSubjectsCount;
+    const averageScore = hasCompleted && denominator > 0
+      ? Number((totalScore / denominator).toFixed(1))
       : 0;
 
-    const explicitMinThreshold = options?.minRequiredSubjects ?? ruleMinSubjects;
-    let isComplete: boolean;
-
-    if (studentSubjects.length === 0) {
-      isComplete =
-        hasCompleted &&
-        (explicitMinThreshold === undefined || completedSubjectsCount >= explicitMinThreshold);
-    } else if (coreSubjectsCount === studentSubjects.length && explicitMinThreshold === undefined) {
-      // Standard class (all subjects required, e.g. KG/Nursery/Primary/JSS without electives):
-      // every expected subject must be scored.
-      isComplete = completedAuthoritativeCount === studentSubjectCount;
-    } else {
-      // Elective-enabled class (e.g. Senior Secondary or class with optional subjects):
-      // require all core subjects + minimum subject count threshold capped by available subjects.
-      const defaultMinForElectiveClass =
-        level === 'SeniorSecondary'
-          ? Math.min(Math.max(coreSubjectsCount, DEFAULT_SS_MIN_SUBJECTS_FOR_RANKING), studentSubjectCount)
-          : Math.min(Math.max(coreSubjectsCount, 1), studentSubjectCount);
-
-      const minRequiredCount =
-        explicitMinThreshold !== undefined
-          ? Math.min(explicitMinThreshold, studentSubjectCount)
-          : defaultMinForElectiveClass;
-
-      isComplete =
-        hasCompleted &&
-        completedCoreCount === coreSubjectsCount &&
-        completedSubjectsCount >= minRequiredCount;
-    }
+    // A pupil is rank-eligible as soon as any CA/Exam component is recorded,
+    // including a genuine zero. Missing subjects remain zero in the denominator.
+    const isComplete = hasCompleted;
 
     const grade = getGradeAndRemark(hasCompleted ? averageScore : null);
     const effectiveTotalAvailable = Math.max(studentSubjectCount, effectiveStudentSubjects.length);
@@ -1957,46 +1943,28 @@ export function computeSubjectStatistics(
 ): SubjectStats[] {
   const idList = Array.from(classStudentIds);
   return subjects.map((subject) => {
-    const relevantScores: number[] = [];
+    const values: number[] = [];
+    let gradedCount = 0;
     for (const studentId of idList) {
-      const studentTermScores = scores.filter(
-        (s) =>
-          s &&
-          isMatchingStudentId(studentId, s.StudentID) &&
-          isMatchingTerm(s.Term, term) &&
-          isMatchingSession(s.Session, session)
+      const studentTermScores = scores.filter((s) =>
+        s && isMatchingStudentId(studentId, s.StudentID) &&
+        isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
       );
       const matched = findScoreForSubject(studentTermScores, subject, subjects);
-      if (!matched) continue;
-      const val = getSubjectScoreTotal(matched);
-      if (val !== null && !isNaN(val)) {
-        relevantScores.push(val);
-      }
+      const hasRecorded = Boolean(matched && hasRecordedScoreValue(matched));
+      const total = matched ? getSubjectScoreTotal(matched) : null;
+      values.push(hasRecorded && total !== null && Number.isFinite(total) ? total : 0);
+      if (hasRecorded) gradedCount++;
     }
-
-    if (relevantScores.length === 0) {
-      return {
-        subject,
-        average: 0,
-        highest: 0,
-        lowest: 0,
-        enrolledCount: classStudentIds.size,
-        gradedCount: 0,
-      };
-    }
-
-    const sum = relevantScores.reduce((a, b) => a + b, 0);
-    const avg = Number((sum / relevantScores.length).toFixed(1));
-    const max = Math.max(...relevantScores);
-    const min = Math.min(...relevantScores);
-
+    if (values.length === 0) return { subject, average: 0, highest: 0, lowest: 0, enrolledCount: classStudentIds.size, gradedCount: 0 };
+    const sum = values.reduce((a, b) => a + b, 0);
     return {
       subject,
-      average: avg,
-      highest: max,
-      lowest: min,
+      average: Number((sum / values.length).toFixed(1)),
+      highest: Math.max(...values),
+      lowest: Math.min(...values),
       enrolledCount: classStudentIds.size,
-      gradedCount: relevantScores.length,
+      gradedCount
     };
   });
 }
@@ -2017,46 +1985,28 @@ export function calculateSubjectClassStats(
 }> {
   const idList = Array.from(classStudentIds);
   return subjects.map((subject) => {
-    const relevantScores: number[] = [];
+    const values: number[] = [];
+    let totalRecorded = 0;
     for (const studentId of idList) {
-      const studentTermScores = scores.filter(
-        (s) =>
-          s &&
-          isMatchingStudentId(studentId, s.StudentID) &&
-          isMatchingTerm(s.Term, term) &&
-          isMatchingSession(s.Session, session)
+      const studentTermScores = scores.filter((s) =>
+        s && isMatchingStudentId(s.StudentID, studentId) &&
+        isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
       );
       const matched = findScoreForSubject(studentTermScores, subject, subjects);
-      if (!matched) continue;
-      const val = getSubjectScoreTotal(matched);
-      if (val !== null && !isNaN(val)) {
-        relevantScores.push(val);
-      }
+      const hasRecorded = Boolean(matched && hasRecordedScoreValue(matched));
+      const total = matched ? getSubjectScoreTotal(matched) : null;
+      values.push(hasRecorded && total !== null && Number.isFinite(total) ? total : 0);
+      if (hasRecorded) totalRecorded++;
     }
-
-    if (relevantScores.length === 0) {
-      return {
-        subjectName: subject,
-        totalRecorded: 0,
-        totalClassStudents: classStudentIds.size,
-        averageScore: 0,
-        highestScore: 0,
-        lowestScore: 0,
-      };
-    }
-
-    const sum = relevantScores.reduce((a, b) => a + b, 0);
-    const avg = Number((sum / relevantScores.length).toFixed(1));
-    const max = Math.max(...relevantScores);
-    const min = Math.min(...relevantScores);
-
+    if (values.length === 0) return { subjectName: subject, totalRecorded: 0, totalClassStudents: classStudentIds.size, averageScore: 0, highestScore: 0, lowestScore: 0 };
+    const sum = values.reduce((a, b) => a + b, 0);
     return {
       subjectName: subject,
-      totalRecorded: relevantScores.length,
+      totalRecorded,
       totalClassStudents: classStudentIds.size,
-      averageScore: avg,
-      highestScore: max,
-      lowestScore: min,
+      averageScore: Number((sum / values.length).toFixed(1)),
+      highestScore: Math.max(...values),
+      lowestScore: Math.min(...values)
     };
   });
 }
@@ -2074,121 +2024,49 @@ export function computeSubjectPositionsForStudent(
   authoritativeSubjects: string[] = []
 ): Record<string, string> {
   const result: Record<string, string> = {};
-  if (!student || !student.StudentID || !classStudents || classStudents.length === 0) return result;
+  if (!student?.StudentID || !Array.isArray(classStudents) || classStudents.length === 0) return result;
 
-  // Filter classmates in same class
-  const peers = classStudents.filter((s) => s && isMatchingClass(s.Class, student.Class));
-  const peerIds = peers.map((p) => p.StudentID);
+  const peers = classStudents.filter((peer) => peer && isMatchingClass(peer.Class, student.Class));
+  const peerIds = new Set(peers.map((peer) => String(peer.StudentID || '').trim().toLowerCase()));
+  const termScores = (allScores || []).filter((score) =>
+    score && score.Subject && peerIds.has(String(score.StudentID || '').trim().toLowerCase()) &&
+    isMatchingTerm(score.Term, term) && isMatchingSession(score.Session, session)
+  );
+  const subjects = [...new Set((authoritativeSubjects || []).map((subject) => String(subject || '').trim()).filter(Boolean))];
+  const subjectsToRank = subjects.length > 0
+    ? subjects
+    : [...new Set(termScores.map((score) => String(score.Subject || '').trim()).filter(Boolean))];
 
-  const peerTermScores: Array<{ score: SubjectScore; total: number }> = [];
-  for (const s of (allScores || [])) {
-    if (!s || !s.Subject) continue;
-    const computedTotal = getSubjectScoreTotal(s);
-    if (
-      isMatchingTerm(s.Term, term) &&
-      isMatchingSession(s.Session, session) &&
-      computedTotal !== null &&
-      !isNaN(computedTotal) &&
-      peerIds.some((pId) => isMatchingStudentId(pId, s.StudentID))
-    ) {
-      peerTermScores.push({ score: s, total: computedTotal });
-    }
-  }
-
-  const hasCombinedInAuth = (authoritativeSubjects || []).some((subj) => isCombinedReligiousLabel(subj));
-  const hasCombinedInScores = peerTermScores.some(({ score }) => isCombinedReligiousLabel(String(score.Subject || '')));
-  const combineChristianUnderGeneric = hasCombinedInAuth || hasCombinedInScores;
-
-  // Group all scores in this class for the term & session by canonical subject key
-  const subjectScoresMap: Record<
-    string,
-    Array<{ studentId: string; total: number; rawKeys: Set<string>; authKeys: Set<string> }>
-  > = {};
-
-  for (const { score: s, total: computedTotal } of peerTermScores) {
-    const rawKey = String(s.Subject).trim().toLowerCase();
-    const matchedAuth =
-      authoritativeSubjects.length > 0
-        ? authoritativeSubjects.find((a) => isSubjectNormalizedMatch(a, s.Subject)) ||
-          authoritativeSubjects.find((a) => isMatchingSubject(a, s.Subject, authoritativeSubjects))
-        : undefined;
-
-    let subjKey: string;
-    if (matchedAuth) {
-      subjKey = cleanSubjectText(matchedAuth) || matchedAuth.trim().toLowerCase();
-    } else {
-      const relAlias = getKnownSubjectAliasKey(s.Subject);
-      if (relAlias === 'alias:crs' && combineChristianUnderGeneric) {
-        subjKey = 'alias:religious_generic';
-      } else if (relAlias === 'alias:crs' || relAlias === 'alias:irs' || relAlias === 'alias:religious_generic') {
-        subjKey = relAlias;
-      } else {
-        subjKey = cleanSubjectText(s.Subject) || rawKey;
-      }
+  // Resolve each pupil's row with the same score resolver used by the report card.
+  // This prevents duplicate legacy rows from inflating a pupil's subject position.
+  for (const subject of subjectsToRank) {
+    const subjectEntries: Array<{ studentId: string; total: number }> = [];
+    for (const peer of peers) {
+      const peerScores = termScores.filter((score) => isMatchingStudentId(score.StudentID, peer.StudentID));
+      const matched = findScoreForSubject(peerScores, subject, subjectsToRank);
+      if (!matched || !hasRecordedScoreValue(matched)) continue;
+      const total = getSubjectScoreTotal(matched);
+      if (total === null || !Number.isFinite(total)) continue;
+      subjectEntries.push({ studentId: peer.StudentID, total });
     }
 
-    if (!subjectScoresMap[subjKey]) {
-      subjectScoresMap[subjKey] = [];
-    }
-
-    const authKey = matchedAuth ? matchedAuth.trim().toLowerCase() : null;
-    // Avoid double-counting the same student if they have duplicate alias rows in one term
-    const existingIdx = subjectScoresMap[subjKey].findIndex((e) =>
-      isMatchingStudentId(e.studentId, s.StudentID)
-    );
-    if (existingIdx >= 0) {
-      const entry = subjectScoresMap[subjKey][existingIdx];
-      entry.total = Math.max(entry.total, computedTotal);
-      entry.rawKeys.add(rawKey);
-      if (authKey) entry.authKeys.add(authKey);
-    } else {
-      subjectScoresMap[subjKey].push({
-        studentId: s.StudentID,
-        total: computedTotal,
-        rawKeys: new Set<string>([rawKey]),
-        authKeys: new Set<string>(authKey ? [authKey] : [])
-      });
-    }
-  }
-
-  // Calculate ranks per subject
-  for (const [subjKey, scoreList] of Object.entries(subjectScoresMap)) {
-    // Sort descending by total score
-    scoreList.sort((a, b) => b.total - a.total);
-
-    let currentRank = 1;
-    for (let i = 0; i < scoreList.length; i++) {
-      let rankLabel = '—';
-      if (i > 0 && scoreList[i].total === scoreList[i - 1].total) {
-        // Tied with previous
-        const prevStudentId = scoreList[i - 1].studentId;
-        const prevKey = `${subjKey}__${prevStudentId}`;
-        rankLabel = result[prevKey] || formatOrdinalPosition(currentRank - 1);
-      } else {
-        rankLabel = formatOrdinalPosition(currentRank);
+    subjectEntries.sort((a, b) => b.total - a.total);
+    let rank = 1;
+    let previousTotal: number | null = null;
+    let previousLabel = '';
+    for (const entry of subjectEntries) {
+      const label = previousTotal !== null && entry.total === previousTotal
+        ? previousLabel
+        : formatOrdinalPosition(rank);
+      if (isMatchingStudentId(entry.studentId, student.StudentID)) {
+        const key = cleanSubjectText(subject) || subject.trim().toLowerCase();
+        result[key] = label;
+        result[subject.trim().toLowerCase()] = label;
+        result[key + '__' + student.StudentID] = label;
       }
-
-      const entryKey = `${subjKey}__${scoreList[i].studentId}`;
-      result[entryKey] = rankLabel;
-      for (const rk of scoreList[i].rawKeys) {
-        result[`${rk}__${scoreList[i].studentId}`] = rankLabel;
-      }
-      for (const ak of scoreList[i].authKeys) {
-        result[`${ak}__${scoreList[i].studentId}`] = rankLabel;
-      }
-
-      // If this entry belongs to target student
-      if (isMatchingStudentId(scoreList[i].studentId, student.StudentID)) {
-        result[subjKey] = rankLabel;
-        for (const rk of scoreList[i].rawKeys) {
-          result[rk] = rankLabel;
-        }
-        for (const ak of scoreList[i].authKeys) {
-          result[ak] = rankLabel;
-        }
-      }
-
-      currentRank++;
+      previousTotal = entry.total;
+      previousLabel = label;
+      rank++;
     }
   }
 
@@ -2301,10 +2179,16 @@ export interface AnnualStudentCumulativeSummary {
   hasFirstTermData: boolean;
   hasSecondTermData: boolean;
   hasThirdTermData: boolean;
+  recordedAssessmentCount: number;
+  expectedAssessmentCount: number;
+  completionPercentage: number;
 }
 
 /**
- * Compute the complete 3-term Annual Cumulative Summary for a student
+ * Compute annual totals using the complete configured class subject list.
+ * Missing components/subjects/terms are zero for academic calculations.
+ * Promotion remains blocked until all three term exam sets exist and at
+ * least 80% of expected CA/Exam entries are recorded.
  */
 export function computeAnnualCumulativeForStudent(
   studentId: string,
@@ -2314,105 +2198,105 @@ export function computeAnnualCumulativeForStudent(
   currentClass: string = ''
 ): AnnualStudentCumulativeSummary {
   const cleanId = String(studentId || '').trim().toLowerCase();
-  const safeSubjects = (authoritativeSubjects || []).filter(Boolean);
-
-  // Helper to calculate a term's average for this student
-  const getTermSubjectScores = (term: TermType) => {
-    return (allScores || []).filter(
-      (s) =>
-        s &&
-        isMatchingStudentId(s.StudentID, cleanId) &&
-        isMatchingTerm(s.Term, term) &&
-        isMatchingSession(s.Session, session)
-    );
-  };
-
+  const subjects = [...new Set((authoritativeSubjects || []).map((s) => String(s || '').trim()).filter(Boolean))];
+  const getTermSubjectScores = (term: TermType) => (allScores || []).filter(
+    (s) => s && isMatchingStudentId(s.StudentID, cleanId) &&
+      isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
+  );
   const firstTermScores = getTermSubjectScores('First Term');
   const secondTermScores = getTermSubjectScores('Second Term');
   const thirdTermScores = getTermSubjectScores('Third Term');
+  const termScoreSets = [firstTermScores, secondTermScores, thirdTermScores];
 
-  const effectiveSubjects = getEffectiveSubjectsForStudent(safeSubjects, [
-    ...firstTermScores,
-    ...secondTermScores,
-    ...thirdTermScores
-  ]);
-
-  const calcTermAvg = (scores: SubjectScore[]) => {
-    const valid = effectiveSubjects
-      .map((subj) => {
-        const match = findScoreForSubject(scores, subj, effectiveSubjects);
-        if (!match) return null;
-        return getSubjectScoreTotal(match);
-      })
-      .filter((val): val is number => val !== null && !isNaN(val));
-    if (valid.length === 0) return null;
-    const sum = valid.reduce((acc, cur) => acc + cur, 0);
-    return Math.round((sum / valid.length) * 10) / 10;
-  };
-
-  const firstTermAvg = calcTermAvg(firstTermScores);
-  const secondTermAvg = calcTermAvg(secondTermScores);
-  const thirdTermAvg = calcTermAvg(thirdTermScores);
-
-  const subjectBreakdown: AnnualSubjectCumulative[] = effectiveSubjects.map((subj) => {
-    const findScore = (scores: SubjectScore[]) => {
-      const match = findScoreForSubject(scores, subj, effectiveSubjects);
-      if (!match) return null;
-      return getSubjectScoreTotal(match);
-    };
-
-    const t1 = findScore(firstTermScores);
-    const t2 = findScore(secondTermScores);
-    const t3 = findScore(thirdTermScores);
-
-    const availableTerms = [t1, t2, t3].filter((val): val is number => val !== null);
-    const cumTotal = availableTerms.length > 0 ? availableTerms.reduce((a, b) => a + b, 0) : null;
-    const cumAvg = availableTerms.length > 0 ? Math.round((cumTotal! / availableTerms.length) * 10) / 10 : null;
-    const gradeInfo = getGradeAndRemark(cumAvg);
-
+  let recordedAssessmentCount = 0;
+  const termExamCounts = [0, 0, 0];
+  const subjectBreakdown: AnnualSubjectCumulative[] = subjects.map((subject) => {
+    const matches = termScoreSets.map((scores) => findScoreForSubject(scores, subject, subjects));
+    matches.forEach((score, index) => {
+      if (!score) return;
+      if (toFiniteScoreNumber(score.CA1) !== null) recordedAssessmentCount++;
+      if (toFiniteScoreNumber(score.CA2) !== null) recordedAssessmentCount++;
+      if (toFiniteScoreNumber(score.Exam) !== null) {
+        recordedAssessmentCount++;
+        termExamCounts[index]++;
+      }
+    });
+    const totals = matches.map((score) => score ? (getSubjectScoreTotal(score) ?? 0) : 0);
+    const hasAny = matches.some((score) => Boolean(score && hasRecordedScoreValue(score)));
+    const cumulativeTotal = hasAny ? totals.reduce((sum, value) => sum + value, 0) : null;
+    const cumulativeAverage = hasAny
+      ? Math.round((totals.reduce((sum, value) => sum + value, 0) / 3) * 10) / 10
+      : null;
+    const gradeInfo = getGradeAndRemark(cumulativeAverage);
     return {
-      subject: subj,
-      firstTermTotal: t1,
-      secondTermTotal: t2,
-      thirdTermTotal: t3,
-      cumulativeTotal: cumTotal,
-      cumulativeAverage: cumAvg,
+      subject,
+      firstTermTotal: matches[0] && hasRecordedScoreValue(matches[0]) ? totals[0] : 0,
+      secondTermTotal: matches[1] && hasRecordedScoreValue(matches[1]) ? totals[1] : 0,
+      thirdTermTotal: matches[2] && hasRecordedScoreValue(matches[2]) ? totals[2] : 0,
+      cumulativeTotal,
+      cumulativeAverage,
       grade: gradeInfo.grade,
-      remark: gradeInfo.remark,
+      remark: gradeInfo.remark
     };
   });
 
-  // Calculate annual cumulative average from graded subjects
-  const gradedSubjects = subjectBreakdown.filter((s) => s.cumulativeAverage !== null);
-  let annualCumulativeAverage: number | null = null;
-  if (gradedSubjects.length > 0) {
-    const totalAvgSum = gradedSubjects.reduce((acc, cur) => acc + (cur.cumulativeAverage || 0), 0);
-    annualCumulativeAverage = Math.round((totalAvgSum / gradedSubjects.length) * 10) / 10;
-  }
-
-  const annualGradeInfo = getGradeAndRemark(annualCumulativeAverage);
+  const expectedAssessmentCount = subjects.length * 9;
+  const completionPercentage = expectedAssessmentCount > 0
+    ? Math.round((recordedAssessmentCount / expectedAssessmentCount) * 10000) / 100
+    : 0;
+  const hasFirstTermData = firstTermScores.some(hasRecordedScoreValue);
+  const hasSecondTermData = secondTermScores.some(hasRecordedScoreValue);
+  const hasThirdTermData = thirdTermScores.some(hasRecordedScoreValue);
+  const termAverage = (scores: SubjectScore[]) => {
+    if (!scores.some(hasRecordedScoreValue) || subjects.length === 0) return null;
+    const sum = subjects.reduce((total, subject) => {
+      const score = findScoreForSubject(scores, subject, subjects);
+      return total + (score ? (getSubjectScoreTotal(score) ?? 0) : 0);
+    }, 0);
+    return Math.round((sum / subjects.length) * 10) / 10;
+  };
+  const firstTermAverage = termAverage(firstTermScores);
+  const secondTermAverage = termAverage(secondTermScores);
+  const thirdTermAverage = termAverage(thirdTermScores);
+  const hasAnyAnnualScores = subjectBreakdown.some((item) => item.cumulativeAverage !== null);
+  const annualCumulativeAverage = hasAnyAnnualScores && subjects.length > 0
+    ? Math.round((subjectBreakdown.reduce((sum, item) => sum + (item.cumulativeAverage ?? 0), 0) / subjects.length) * 10) / 10
+    : null;
   const nextClass = getNextClassName(currentClass);
-  const isPassed = annualCumulativeAverage !== null && annualCumulativeAverage >= 50;
-  const promotionStatus =
-    annualCumulativeAverage === null
-      ? 'Awaiting Full Assessment'
-      : isPassed
-      ? `Promoted to ${nextClass}`
-      : `Advised to Repeat ${currentClass || 'Current Class'}`;
-
+  const missingEntireTermExam = termExamCounts.some((count) => count === 0);
+  let promotionStatus: string;
+  if (missingEntireTermExam) {
+    promotionStatus = 'Pending';
+  } else if (expectedAssessmentCount === 0 || recordedAssessmentCount * 100 < expectedAssessmentCount * 80) {
+    promotionStatus = 'Manual Review Required';
+  } else if (annualCumulativeAverage === null) {
+    promotionStatus = 'Pending';
+  } else if (isGraduatingClass(currentClass)) {
+    promotionStatus = 'Graduate';
+  } else if (annualCumulativeAverage >= 50) {
+    promotionStatus = `Promoted to ${nextClass}`;
+  } else if (annualCumulativeAverage >= 40) {
+    promotionStatus = `Promoted on Trial to ${nextClass}`;
+  } else {
+    promotionStatus = `Advised to Repeat ${currentClass || 'Current Class'}`;
+  }
+  const annualGradeInfo = getGradeAndRemark(annualCumulativeAverage);
   return {
-    firstTermAverage: firstTermAvg,
-    secondTermAverage: secondTermAvg,
-    thirdTermAverage: thirdTermAvg,
+    firstTermAverage,
+    secondTermAverage,
+    thirdTermAverage,
     annualCumulativeAverage,
     annualGrade: annualGradeInfo.grade,
     annualRemark: annualGradeInfo.remark,
     promotionStatus,
     promotedToClass: nextClass,
     subjectBreakdown,
-    hasFirstTermData: firstTermScores.length > 0,
-    hasSecondTermData: secondTermScores.length > 0,
-    hasThirdTermData: thirdTermScores.length > 0,
+    hasFirstTermData,
+    hasSecondTermData,
+    hasThirdTermData,
+    recordedAssessmentCount,
+    expectedAssessmentCount,
+    completionPercentage
   };
 }
 
@@ -2509,11 +2393,11 @@ export function calculateAnnualPromotionStatus(
       nextClass: next,
       reason: `Passed with annual average of ${annualAverage.toFixed(1)}% (Pass mark: 50%)`
     };
-  } else if (annualAverage >= 45) {
+  } else if (annualAverage >= 40) {
     return {
       decision: 'Promote on Trial',
       nextClass: next,
-      reason: `Borderline pass with annual average of ${annualAverage.toFixed(1)}% (Trial promotion)`
+      reason: `Borderline pass with annual average of ${annualAverage.toFixed(1)}% (Trial promotion: 40%–49.9%)`
     };
   } else {
     return {
