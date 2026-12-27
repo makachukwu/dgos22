@@ -2375,7 +2375,7 @@ export function computeAnnualCumulativeForStudent(
     promotionStatus = 'Graduate';
   } else if (annualCumulativeAverage >= 50) {
     promotionStatus = `Promoted to ${nextClass}`;
-  } else if (annualCumulativeAverage >= 45) {
+  } else if (annualCumulativeAverage >= 40) {
     promotionStatus = `Promoted on Trial to ${nextClass}`;
   } else {
     promotionStatus = `Advised to Repeat ${currentClass || 'Current Class'}`;
@@ -2493,11 +2493,11 @@ export function calculateAnnualPromotionStatus(
       nextClass: next,
       reason: `Passed with annual average of ${annualAverage.toFixed(1)}% (Pass mark: 50%)`
     };
-  } else if (annualAverage >= 45) {
+  } else if (annualAverage >= 40) {
     return {
       decision: 'Promote on Trial',
       nextClass: next,
-      reason: `Borderline pass with annual average of ${annualAverage.toFixed(1)}% (Trial promotion)`
+      reason: `Borderline pass with annual average of ${annualAverage.toFixed(1)}% (Trial promotion: 40%–49.9%)`
     };
   } else {
     return {
