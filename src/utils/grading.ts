@@ -2281,7 +2281,16 @@ export interface AnnualStudentCumulativeSummary {
   hasThirdTermData: boolean;
   recordedAssessmentCount: number;
   expectedAssessmentCount: number;
-  completionexport function computeAnnualCumulativeForStudent(
+  completionPercentage: number;
+}
+
+/**
+ * Compute annual totals using the complete configured class subject list.
+ * Missing components/subjects/terms are zero for academic calculations.
+ * Promotion remains blocked until all three term exam sets exist and at
+ * least 80% of expected CA/Exam entries are recorded.
+ */
+export function computeAnnualCumulativeForStudent(
   studentId: string,
   session: string = '',
   allScores: SubjectScore[] = [],
@@ -2300,10 +2309,8 @@ export interface AnnualStudentCumulativeSummary {
   const termScoreSets = [firstTermScores, secondTermScores, thirdTermScores];
 
   let recordedAssessmentCount = 0;
-  let firstTermExamCount = 0;
-  let secondTermExamCount = 0;
-  let thirdTermExamCount = 0;
-  const subjectRecords = subjects.map((subject) => {
+  const termExamCounts = [0, 0, 0];
+  const subjectBreakdown: AnnualSubjectCumulative[] = subjects.map((subject) => {
     const matches = termScoreSets.map((scores) => findScoreForSubject(scores, subject, subjects));
     matches.forEach((score, index) => {
       if (!score) return;
@@ -2311,15 +2318,15 @@ export interface AnnualStudentCumulativeSummary {
       if (toFiniteScoreNumber(score.CA2) !== null) recordedAssessmentCount++;
       if (toFiniteScoreNumber(score.Exam) !== null) {
         recordedAssessmentCount++;
-        if (index === 0) firstTermExamCount++;
-        if (index === 1) secondTermExamCount++;
-        if (index === 2) thirdTermExamCount++;
+        termExamCounts[index]++;
       }
     });
     const totals = matches.map((score) => score ? (getSubjectScoreTotal(score) ?? 0) : 0);
-    const hasAny = matches.some((score) => score && hasRecordedScoreValue(score));
+    const hasAny = matches.some((score) => Boolean(score && hasRecordedScoreValue(score)));
     const cumulativeTotal = hasAny ? totals.reduce((sum, value) => sum + value, 0) : null;
-    const cumulativeAverage = hasAny ? Math.round((totals.reduce((sum, value) => sum + value, 0) / 3) * 10) / 10 : null;
+    const cumulativeAverage = hasAny
+      ? Math.round((totals.reduce((sum, value) => sum + value, 0) / 3) * 10) / 10
+      : null;
     const gradeInfo = getGradeAndRemark(cumulativeAverage);
     return {
       subject,
@@ -2351,13 +2358,14 @@ export interface AnnualStudentCumulativeSummary {
   const firstTermAverage = termAverage(firstTermScores);
   const secondTermAverage = termAverage(secondTermScores);
   const thirdTermAverage = termAverage(thirdTermScores);
-  const annualCumulativeAverage = subjectRecords.length > 0 && subjectRecords.some((s) => s.cumulativeAverage !== null)
-    ? Math.round((subjectRecords.reduce((sum, item) => sum + (item.cumulativeAverage ?? 0), 0) / subjectRecords.length) * 10) / 10
+  const hasAnyAnnualScores = subjectBreakdown.some((item) => item.cumulativeAverage !== null);
+  const annualCumulativeAverage = hasAnyAnnualScores && subjects.length > 0
+    ? Math.round((subjectBreakdown.reduce((sum, item) => sum + (item.cumulativeAverage ?? 0), 0) / subjects.length) * 10) / 10
     : null;
   const nextClass = getNextClassName(currentClass);
-  const anyEntireTermExamMissing = firstTermExamCount === 0 || secondTermExamCount === 0 || thirdTermExamCount === 0;
+  const missingEntireTermExam = termExamCounts.some((count) => count === 0);
   let promotionStatus: string;
-  if (anyEntireTermExamMissing) {
+  if (missingEntireTermExam) {
     promotionStatus = 'Pending';
   } else if (completionPercentage < 80) {
     promotionStatus = 'Manual Review Required';
@@ -2382,16 +2390,13 @@ export interface AnnualStudentCumulativeSummary {
     annualRemark: annualGradeInfo.remark,
     promotionStatus,
     promotedToClass: nextClass,
-    subjectBreakdown: subjectRecords,
+    subjectBreakdown,
     hasFirstTermData,
     hasSecondTermData,
     hasThirdTermData,
     recordedAssessmentCount,
     expectedAssessmentCount,
     completionPercentage
-  };
-}sSecondTermData: secondTermScores.length > 0,
-    hasThirdTermData: thirdTermScores.length > 0,
   };
 }
 
