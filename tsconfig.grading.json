@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "include": [
+    "src/vite-env.d.ts",
     "src/utils/grading.ts",
     "src/components/AdminDashboard.tsx",
     "src/components/CumulativeBroadsheet.tsx",
