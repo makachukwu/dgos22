@@ -2367,7 +2367,7 @@ export function computeAnnualCumulativeForStudent(
   let promotionStatus: string;
   if (missingEntireTermExam) {
     promotionStatus = 'Pending';
-  } else if (completionPercentage < 80) {
+  } else if (expectedAssessmentCount === 0 || recordedAssessmentCount * 100 < expectedAssessmentCount * 80) {
     promotionStatus = 'Manual Review Required';
   } else if (annualCumulativeAverage === null) {
     promotionStatus = 'Pending';
