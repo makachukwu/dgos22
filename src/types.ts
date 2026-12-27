@@ -236,6 +236,9 @@ export interface RolloverStudentDecision {
   annualAverage: number | null;
   thirdTermAverage: number | null;
   promotionDecisionText: string;
+  completionPercentage?: number;
+  recordedAssessmentCount?: number;
+  expectedAssessmentCount?: number;
   isCustomOverride?: boolean;
 }
 
