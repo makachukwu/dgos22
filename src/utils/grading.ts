@@ -1935,46 +1935,28 @@ export function computeSubjectStatistics(
 ): SubjectStats[] {
   const idList = Array.from(classStudentIds);
   return subjects.map((subject) => {
-    const relevantScores: number[] = [];
+    const values: number[] = [];
+    let gradedCount = 0;
     for (const studentId of idList) {
-      const studentTermScores = scores.filter(
-        (s) =>
-          s &&
-          isMatchingStudentId(studentId, s.StudentID) &&
-          isMatchingTerm(s.Term, term) &&
-          isMatchingSession(s.Session, session)
+      const studentTermScores = scores.filter((s) =>
+        s && isMatchingStudentId(studentId, s.StudentID) &&
+        isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
       );
       const matched = findScoreForSubject(studentTermScores, subject, subjects);
-      if (!matched) continue;
-      const val = getSubjectScoreTotal(matched);
-      if (val !== null && !isNaN(val)) {
-        relevantScores.push(val);
-      }
+      const hasRecorded = Boolean(matched && hasRecordedScoreValue(matched));
+      const total = matched ? getSubjectScoreTotal(matched) : null;
+      values.push(hasRecorded && total !== null && Number.isFinite(total) ? total : 0);
+      if (hasRecorded) gradedCount++;
     }
-
-    if (relevantScores.length === 0) {
-      return {
-        subject,
-        average: 0,
-        highest: 0,
-        lowest: 0,
-        enrolledCount: classStudentIds.size,
-        gradedCount: 0,
-      };
-    }
-
-    const sum = relevantScores.reduce((a, b) => a + b, 0);
-    const avg = Number((sum / relevantScores.length).toFixed(1));
-    const max = Math.max(...relevantScores);
-    const min = Math.min(...relevantScores);
-
+    if (values.length === 0) return { subject, average: 0, highest: 0, lowest: 0, enrolledCount: classStudentIds.size, gradedCount: 0 };
+    const sum = values.reduce((a, b) => a + b, 0);
     return {
       subject,
-      average: avg,
-      highest: max,
-      lowest: min,
+      average: Number((sum / values.length).toFixed(1)),
+      highest: Math.max(...values),
+      lowest: Math.min(...values),
       enrolledCount: classStudentIds.size,
-      gradedCount: relevantScores.length,
+      gradedCount
     };
   });
 }
@@ -1995,46 +1977,28 @@ export function calculateSubjectClassStats(
 }> {
   const idList = Array.from(classStudentIds);
   return subjects.map((subject) => {
-    const relevantScores: number[] = [];
+    const values: number[] = [];
+    let totalRecorded = 0;
     for (const studentId of idList) {
-      const studentTermScores = scores.filter(
-        (s) =>
-          s &&
-          isMatchingStudentId(studentId, s.StudentID) &&
-          isMatchingTerm(s.Term, term) &&
-          isMatchingSession(s.Session, session)
+      const studentTermScores = scores.filter((s) =>
+        s && isMatchingStudentId(s.StudentID, studentId) &&
+        isMatchingTerm(s.Term, term) && isMatchingSession(s.Session, session)
       );
       const matched = findScoreForSubject(studentTermScores, subject, subjects);
-      if (!matched) continue;
-      const val = getSubjectScoreTotal(matched);
-      if (val !== null && !isNaN(val)) {
-        relevantScores.push(val);
-      }
+      const hasRecorded = Boolean(matched && hasRecordedScoreValue(matched));
+      const total = matched ? getSubjectScoreTotal(matched) : null;
+      values.push(hasRecorded && total !== null && Number.isFinite(total) ? total : 0);
+      if (hasRecorded) totalRecorded++;
     }
-
-    if (relevantScores.length === 0) {
-      return {
-        subjectName: subject,
-        totalRecorded: 0,
-        totalClassStudents: classStudentIds.size,
-        averageScore: 0,
-        highestScore: 0,
-        lowestScore: 0,
-      };
-    }
-
-    const sum = relevantScores.reduce((a, b) => a + b, 0);
-    const avg = Number((sum / relevantScores.length).toFixed(1));
-    const max = Math.max(...relevantScores);
-    const min = Math.min(...relevantScores);
-
+    if (values.length === 0) return { subjectName: subject, totalRecorded: 0, totalClassStudents: classStudentIds.size, averageScore: 0, highestScore: 0, lowestScore: 0 };
+    const sum = values.reduce((a, b) => a + b, 0);
     return {
       subjectName: subject,
-      totalRecorded: relevantScores.length,
+      totalRecorded,
       totalClassStudents: classStudentIds.size,
-      averageScore: avg,
-      highestScore: max,
-      lowestScore: min,
+      averageScore: Number((sum / values.length).toFixed(1)),
+      highestScore: Math.max(...values),
+      lowestScore: Math.min(...values)
     };
   });
 }
